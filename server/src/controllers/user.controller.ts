@@ -5,11 +5,12 @@ import { sendVerificationEmail } from "../helpers/email-verification";
 import crypto from "crypto";
 import { prisma } from "../db/db";
 import { decodeRefreshToken, generateAccessToken, generateRefreshToken } from "../helpers/generateToken";
-import { accessTokenOptions, refreshTokenOptions, clearCookieOptions } from "../helpers/cookie-options";
+import { accessTokenOptions, refreshTokenOptions, clearCookieOptions, guestCookieOptions } from "../helpers/cookie-options";
 import jwt from "jsonwebtoken";
 import { hashPassword, updateUserPassword } from "../helpers/user.service";
 import { RedisClient } from "../helpers/redis";
 import { nanoid } from "nanoid";
+import { encryptDocumentContent } from "../helpers/encryption";
 const getUser = async (req: Request, res: Response) => {
     if (!req.user) {
         res.status(401).json({ message: "Unauthorized" });
@@ -24,6 +25,7 @@ const getUser = async (req: Request, res: Response) => {
                 ...userObject,
                 isGuest: userObject.isGuest ?? false,
                 freeAiTrials: userObject.freeAiTrials ?? 0,
+                aiCreditsLeft: userObject.subscription?.aiCreditsLeft ?? 0,
                 subscriptionStatus: userObject.subscription?.status ?? null
             };
             res
@@ -49,6 +51,7 @@ const getUser = async (req: Request, res: Response) => {
                 subscription: {
                     select: {
                         status: true,
+                        aiCreditsLeft: true,
                     }
                 },
                 isPro: true
@@ -68,6 +71,7 @@ const getUser = async (req: Request, res: Response) => {
             isPro: user.isPro,
             isGuest: user.isGuest ?? false,
             freeAiTrials: user.freeAiTrials ?? 0,
+            aiCreditsLeft: user.subscription?.aiCreditsLeft ?? 0,
             subscriptionStatus: user.subscription?.status ?? null
         };
         res
@@ -91,7 +95,7 @@ const createUser = async (req: Request, res: Response) => {
         const result = registerSchema.safeParse({ username, email, password });
         if (!result.success) {
             const signupErrors = result.error.format()._errors || []
-            res.status(500).json({
+            res.status(400).json({
                 success: false,
                 message:
                     signupErrors?.length > 0
@@ -144,6 +148,7 @@ const createUser = async (req: Request, res: Response) => {
                     subscription: {
                         select: {
                             status: true,
+                            aiCreditsLeft: true,
                         }
                     }
                 }
@@ -162,31 +167,44 @@ const createUser = async (req: Request, res: Response) => {
                     subscription: {
                         select: {
                             status: true,
+                            aiCreditsLeft: true,
                         }
                     }
                 }
             });
         }
 
-        // Check if there is an active guest session to transfer documents from
+        // Check if there is an active or previously exited guest session to transfer documents from
         const existingRefreshToken = req.cookies?.refreshToken;
-        if (existingRefreshToken) {
+        const existingGuestCookieId = req.cookies?.guestId as string | undefined;
+        let guestIdToMigrate: string | null = existingGuestCookieId || null;
+
+        if (!guestIdToMigrate && existingRefreshToken) {
             try {
                 const decoded = decodeRefreshToken(existingRefreshToken);
                 if (decoded?.id) {
-                    const guestUser = await prisma.user.findUnique({
-                        where: { id: decoded.id },
-                        select: { id: true, isGuest: true }
+                    guestIdToMigrate = decoded.id;
+                }
+            } catch (guestMigrateErr) {
+                console.warn("Guest session decode non-critical error:", guestMigrateErr);
+            }
+        }
+
+        if (guestIdToMigrate) {
+            try {
+                const guestUser = await prisma.user.findUnique({
+                    where: { id: guestIdToMigrate },
+                    select: { id: true, isGuest: true }
+                });
+                if (guestUser?.isGuest) {
+                    await prisma.document.updateMany({
+                        where: { userId: guestUser.id },
+                        data: { userId: user.id }
                     });
-                    if (guestUser?.isGuest) {
-                        await prisma.document.updateMany({
-                            where: { userId: guestUser.id },
-                            data: { userId: user.id }
-                        });
-                        await prisma.user.delete({
-                            where: { id: guestUser.id }
-                        }).catch(() => {});
-                    }
+                    await prisma.user.delete({
+                        where: { id: guestUser.id }
+                    }).catch(() => {});
+                    await RedisClient.del(`user:${guestUser.id}`).catch(() => {});
                 }
             } catch (guestMigrateErr) {
                 console.warn("Guest session migration non-critical error:", guestMigrateErr);
@@ -216,6 +234,7 @@ const createUser = async (req: Request, res: Response) => {
             isPro: user.isPro,
             isGuest: false,
             freeAiTrials: user.freeAiTrials ?? 10,
+            aiCreditsLeft: user.subscription?.aiCreditsLeft ?? 0,
             subscriptionStatus: user.subscription?.status ?? null
         };
 
@@ -223,6 +242,7 @@ const createUser = async (req: Request, res: Response) => {
             .status(201)
             .cookie("accessToken", accessToken, accessTokenOptions)
             .cookie("refreshToken", refreshToken, refreshTokenOptions)
+            .clearCookie("guestId", clearCookieOptions)
             .json({
                 success: true,
                 message: "User registered and logged in successfully",
@@ -247,7 +267,7 @@ const loginUser = async (req: Request, res: Response) => {
     const result = loginSchema.safeParse({ identifier, password });
     if (!result.success) {
         const loginErrors = result.error.format()._errors || [];
-        res.status(500).json({
+        res.status(400).json({
             success: false,
             message:
                 loginErrors?.length > 0
@@ -272,6 +292,7 @@ const loginUser = async (req: Request, res: Response) => {
                 subscription: {
                     select: {
                         status: true,
+                        aiCreditsLeft: true,
                     }
                 }
             }
@@ -306,6 +327,9 @@ const loginUser = async (req: Request, res: Response) => {
             email: user.email,
             profileImage: user.profileImage ?? "",
             isPro: user.isPro,
+            isGuest: false,
+            freeAiTrials: user.freeAiTrials ?? 10,
+            aiCreditsLeft: user.subscription?.aiCreditsLeft ?? 0,
             subscriptionStatus: user.subscription?.status ?? null
         };
         res
@@ -419,7 +443,7 @@ const refreshAccessToken = async (req: Request, res: Response) => {
     });
 
     if (!user) {
-        res.status(401).clearCookie("refreshToken", incomingRefreshToken).json({
+        res.status(401).clearCookie("refreshToken", clearCookieOptions).json({
             success: false,
             message: "User not found",
         })
@@ -428,7 +452,7 @@ const refreshAccessToken = async (req: Request, res: Response) => {
     if (incomingRefreshToken !== user.refreshToken) {
         res.
             status(401).
-            clearCookie("refreshToken", incomingRefreshToken).
+            clearCookie("refreshToken", clearCookieOptions).
             json({
                 success: false,
                 message: "Token mismatch, please login again",
@@ -659,6 +683,77 @@ const forgotPassword = async (req: Request, res: Response) => {
 }
 const createGuestUser = async (req: Request, res: Response) => {
     try {
+        const existingGuestId = req.cookies?.guestId as string | undefined;
+
+        // If the browser already has a guestId cookie, resume that guest user instead of granting 3 fresh trials
+        if (existingGuestId) {
+            const existingGuest = await prisma.user.findUnique({
+                where: { id: existingGuestId },
+                include: {
+                    subscription: {
+                        select: {
+                            status: true,
+                        },
+                    },
+                    documents: {
+                        where: { isTrashed: false },
+                        orderBy: { createdAt: "desc" },
+                        take: 1,
+                        select: { id: true },
+                    },
+                },
+            });
+
+            if (existingGuest && existingGuest.isGuest) {
+                const accessToken = generateAccessToken(existingGuest);
+                const refreshToken = generateRefreshToken(existingGuest);
+
+                await prisma.user.update({
+                    where: { id: existingGuest.id },
+                    data: { refreshToken },
+                });
+                await RedisClient.del(`user:${existingGuest.id}`).catch(() => {});
+
+                let docId = existingGuest.documents[0]?.id || "";
+                if (!docId) {
+                    const fallbackDoc = await prisma.document.create({
+                        data: {
+                            userId: existingGuest.id,
+                            title: "Untitled",
+                        },
+                    });
+                    docId = fallbackDoc.id;
+                }
+
+                const userProfile = {
+                    id: existingGuest.id,
+                    username: existingGuest.username,
+                    email: existingGuest.email,
+                    profileImage: "",
+                    isPro: false,
+                    isGuest: true,
+                    freeAiTrials: existingGuest.freeAiTrials,
+                    subscriptionStatus: null,
+                };
+
+                res
+                    .status(200)
+                    .cookie("accessToken", accessToken, accessTokenOptions)
+                    .cookie("refreshToken", refreshToken, refreshTokenOptions)
+                    .cookie("guestId", existingGuest.id, guestCookieOptions)
+                    .json({
+                        success: true,
+                        message: "Guest session resumed",
+                        data: {
+                            user: userProfile,
+                            accessToken,
+                            documentId: docId,
+                        },
+                    });
+                return;
+            }
+        }
+
         const guestId = nanoid(10);
         const username = `guest_${guestId}`;
         const email = `guest_${guestId}@guest.notecraft.app`;
@@ -679,6 +774,7 @@ const createGuestUser = async (req: Request, res: Response) => {
                 subscription: {
                     select: {
                         status: true,
+                        aiCreditsLeft: true,
                     }
                 }
             }
@@ -690,7 +786,7 @@ const createGuestUser = async (req: Request, res: Response) => {
                 userId: guestUser.id,
                 title: "Welcome to Notecraft (Guest)",
                 icon: "🚀",
-                content: {
+                content: encryptDocumentContent({
                     version: "0.31.2",
                     blocks: [
                         {
@@ -715,7 +811,7 @@ const createGuestUser = async (req: Request, res: Response) => {
                             content: "Sign up for a free account at any time to preserve your documents permanently and unlock 10+ AI credits.",
                         },
                     ],
-                },
+                }) as any,
             },
         });
 
@@ -744,6 +840,7 @@ const createGuestUser = async (req: Request, res: Response) => {
             .status(200)
             .cookie("accessToken", accessToken, accessTokenOptions)
             .cookie("refreshToken", refreshToken, refreshTokenOptions)
+            .cookie("guestId", guestUser.id, guestCookieOptions)
             .json({
                 success: true,
                 message: "Guest session created successfully",

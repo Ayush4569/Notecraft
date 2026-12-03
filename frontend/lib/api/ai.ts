@@ -8,6 +8,8 @@ export interface FormatTextInput {
 
 export interface FormatTextResponse {
     formattedText: string;
+    freeAiTrials?: number;
+    aiCreditsLeft?: number;
 }
 
 export const formatTextApi = async (input: FormatTextInput): Promise<ApiResponse<FormatTextResponse>> => {

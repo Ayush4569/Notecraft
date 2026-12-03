@@ -27,12 +27,12 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
             return;
         }
         else {
-            res.status(403).json({ success: false, message: 'Invalid token payload' });
+            res.status(401).json({ success: false, message: 'Invalid token payload' });
             return
         }
 
     } catch (error) {
-        res.status(403).json({ success: false, message: 'Invalid or expired token' });
+        res.status(401).json({ success: false, message: 'Invalid or expired token' });
         return;
     }
 }

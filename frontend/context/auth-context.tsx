@@ -53,6 +53,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                     isPro: userData.isPro,
                     isGuest: userData.isGuest ?? false,
                     freeAiTrials: userData.freeAiTrials ?? 0,
+                    aiCreditsLeft: userData.aiCreditsLeft ?? 0,
                     subscriptionStatus: userData.subscriptionStatus || null,
                     status: "authenticated",
                 })
@@ -87,7 +88,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 } catch {
                     // Refresh failed (no cookie or expired), proceed to check profile
                 }
-                const response = await getProfileApi();
+                const response = await getProfileApi(true);
                 const profile = response.data;
                 if (!cancelled && profile) {
                     syncUser(profile);

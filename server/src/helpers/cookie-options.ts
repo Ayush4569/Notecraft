@@ -20,3 +20,8 @@ export const refreshTokenOptions: CookieOptions = {
 export const clearCookieOptions: CookieOptions = {
   ...getCookieOptions(),
 };
+
+export const guestCookieOptions: CookieOptions = {
+  ...getCookieOptions(),
+  maxAge: 60 * 60 * 24 * 30 * 1000, // 30 days persistent guest identity
+};

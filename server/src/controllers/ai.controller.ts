@@ -81,8 +81,11 @@ const formatTextWithAi = async (req: Request, res: Response) => {
         })
 
         const formattedText = aiResponse.choices[0]?.message?.content || ""
+        let remainingTrials: number | undefined;
+        let remainingProCredits: number | undefined;
+
         if (user.isPro) {
-            await prisma.subscription.update({
+            const updatedSub = await prisma.subscription.update({
                 where: {
                     userId: req.user.id,
                     aiCreditsLeft: {
@@ -93,10 +96,14 @@ const formatTextWithAi = async (req: Request, res: Response) => {
                     aiCreditsLeft: {
                         decrement: 1
                     }
+                },
+                select: {
+                    aiCreditsLeft: true
                 }
-            })
+            });
+            remainingProCredits = updatedSub.aiCreditsLeft;
         } else {
-            await prisma.user.update({
+            const updatedUser = await prisma.user.update({
                 where: {
                     id: req.user.id,
                     freeAiTrials: {
@@ -107,15 +114,21 @@ const formatTextWithAi = async (req: Request, res: Response) => {
                     freeAiTrials: {
                         decrement: 1
                     }
+                },
+                select: {
+                    freeAiTrials: true
                 }
-            })
+            });
+            remainingTrials = updatedUser.freeAiTrials;
         }
         await RedisClient.del(`user:${req.user.id}`).catch(() => {});
         res.status(200).json({
             success: true,
             message: formattedText,
             data: {
-                formattedText
+                formattedText,
+                freeAiTrials: remainingTrials,
+                aiCreditsLeft: remainingProCredits,
             }
         });
         return

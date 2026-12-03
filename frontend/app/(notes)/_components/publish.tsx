@@ -52,8 +52,14 @@ export function Publish({ pageId,isPublished }: PublishProps) {
     <Popover>
       <PopoverTrigger asChild>
         <Button size="sm" variant="outline">
-          Publish
-          {isPublished && <Globe className="ml-2 h-4 w-4 text-sky-500" />}
+         
+          {isPublished ? (
+            <>
+             Published
+            <Globe className="ml-2 h-4 w-4 text-sky-500" />
+            </>
+          ) : "Publish"
+          }
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-72" align="end" alignOffset={8} forceMount>

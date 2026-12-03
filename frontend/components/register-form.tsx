@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuthContext } from "@/context/auth-context";
 import { transferGuestDocumentApi } from "@/lib/api/documents";
@@ -84,23 +85,30 @@ const SignupForm = () => {
         }
       }
       
+      form.reset({
+        email: "",
+        username: "",
+        password: "",
+      });
       router.replace("/documents");
     } catch (error) {
       console.error("Error during sign-up:", error);
       toast.error(getApiErrorMessage(error));
-    }
-    finally {
-      form.reset({
-        email:"",
-        username: "",
-        password: "",
-      })
     }
   };
 
   return (
     <div className="flex justify-center items-center min-h-screen">
       <div className="w-full max-w-md p-8 space-y-8 rounded-lg md:shadow-md dark:invert">
+        <div className="dark:invert">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Go to Home
+          </Link>
+        </div>
         <div className="text-center dark:invert">
           <h1 className="text-3xl font-extrabold tracking-tight lg:text-5xl mb-6">
             Register

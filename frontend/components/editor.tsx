@@ -1,6 +1,6 @@
 "use client";
 import "@/app/globals.css";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import isEqual from "fast-deep-equal";
 import "@blocknote/mantine/style.css";
 import { BlockNoteView } from "@blocknote/mantine";
@@ -43,6 +43,8 @@ const Editor = ({ docId, initialContent, editable, isGuest = false, isDemo = fal
   const { mutate: updateDocument } = useEditDocument();
   const [content, setContent] = useState<PartialBlock[]>(initialContent || []);
   const debouncedValue: string | PartialBlock[] = useDebounce(content, 5000);
+  const lastSavedContentRef = useRef<PartialBlock[]>(initialContent || []);
+  const hasEditedRef = useRef<boolean>(false);
 
   const uploadFile = async (file: File): Promise<string> => {
     try {
@@ -98,13 +100,16 @@ const Editor = ({ docId, initialContent, editable, isGuest = false, isDemo = fal
       });
     }
     setPreviousImages(currentImages);
+    hasEditedRef.current = true;
     setContent(currentBlocks);
   }
   useEffect(() => {
+    if (!hasEditedRef.current) return;
     if (debouncedValue.length === 0) return;
-    if (isEqual(debouncedValue, initialContent)) {
+    if (isEqual(debouncedValue, lastSavedContentRef.current)) {
       return;
     }
+    lastSavedContentRef.current = debouncedValue as PartialBlock[];
     if (isGuest) {
       onSaveGuest?.(debouncedValue as PartialBlock[]);
       return;
@@ -113,7 +118,7 @@ const Editor = ({ docId, initialContent, editable, isGuest = false, isDemo = fal
       docId,
       data: { content: { version: "0.31.2", blocks: debouncedValue as PartialBlock[] } },
     });
-  }, [debouncedValue, docId, initialContent, isGuest, onSaveGuest, updateDocument]);
+  }, [debouncedValue, docId, isGuest, onSaveGuest, updateDocument]);
 
   const editor: BlockNoteEditor = useCreateBlockNote({
     initialContent: initialContent ? initialContent : undefined,

@@ -51,7 +51,7 @@ function Sidebar() {
         )}
       >
         <SidebarHeader isMobile={isMobile} collapseSideBar={collapseSidebar} />
-        {user.isGuest && (
+        {user.isGuest ? (
           <div className="mx-2 mb-3 p-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs shrink-0">
             <div className="flex items-center justify-between font-semibold text-emerald-600 dark:text-emerald-400">
               <span className="flex items-center gap-1">
@@ -59,7 +59,7 @@ function Sidebar() {
                 Guest Mode
               </span>
               <span className="text-[11px] bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded font-mono font-bold">
-                {user.freeAiTrials ?? 3} AI left
+                {user.freeAiTrials ?? 0} AI left
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground mt-1.5 leading-snug">
@@ -73,6 +73,30 @@ function Sidebar() {
               <Link href="/signup">Save to Free Account</Link>
             </Button>
           </div>
+        ) : (
+          user.status === "authenticated" && (
+            <div className="mx-2 mb-3 p-2.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 text-xs shrink-0">
+              <div className="flex items-center justify-between font-semibold text-emerald-600 dark:text-emerald-400">
+                <span className="flex items-center gap-1">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {user.isPro ? "Notecraft Pro" : "AI Credits"}
+                </span>
+                <span className="text-[11px] bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded font-mono font-bold">
+                  {user.isPro ? (user.aiCreditsLeft ?? 0) : (user.freeAiTrials ?? 0)} AI left
+                </span>
+              </div>
+              {!user.isPro && (
+                <Button
+                  asChild
+                  size="sm"
+                  variant="outline"
+                  className="w-full mt-2 h-7 text-xs font-medium cursor-pointer"
+                >
+                  <Link href="/subscriptions">Upgrade to Pro</Link>
+                </Button>
+              )}
+            </div>
+          )
         )}
         <SidebarItems />
 

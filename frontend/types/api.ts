@@ -18,6 +18,7 @@ export interface UserProfile {
     isPro: boolean;
     isGuest?: boolean;
     freeAiTrials?: number;
+    aiCreditsLeft?: number;
     subscriptionStatus: string | null;
 }
 

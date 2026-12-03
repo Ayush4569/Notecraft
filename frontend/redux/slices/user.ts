@@ -8,6 +8,7 @@ interface InitialState {
     isPro: boolean;
     isGuest?: boolean;
     freeAiTrials?: number;
+    aiCreditsLeft?: number;
     subscriptionStatus : string | null
     status: 'loading' | 'authenticated' | 'unauthenticated'
 }
@@ -19,6 +20,7 @@ const initialState: InitialState = {
     isPro: false,
     isGuest: false,
     freeAiTrials: 0,
+    aiCreditsLeft: 0,
     subscriptionStatus: null,
     status: 'unauthenticated'
 }
@@ -34,6 +36,7 @@ const userSlice = createSlice({
             state.isPro = action.payload.isPro ;
             state.isGuest = action.payload.isGuest ?? false;
             state.freeAiTrials = action.payload.freeAiTrials ?? 0;
+            state.aiCreditsLeft = action.payload.aiCreditsLeft ?? 0;
             state.status = action.payload.status || 'authenticated';
             state.subscriptionStatus = action.payload.subscriptionStatus || null
         },
@@ -45,14 +48,21 @@ const userSlice = createSlice({
             state.isPro = false;
             state.isGuest = false;
             state.freeAiTrials = 0;
+            state.aiCreditsLeft = 0;
             state.status ='unauthenticated';
             state.subscriptionStatus = null
         },
         setLoading: (state) => {
             state.status = 'loading';
-        }
+        },
+        updateFreeAiTrials: (state, action: PayloadAction<number>) => {
+            state.freeAiTrials = action.payload;
+        },
+        updateAiCreditsLeft: (state, action: PayloadAction<number>) => {
+            state.aiCreditsLeft = action.payload;
+        },
     },
 })
 
-export const { setUser, clearUser,setLoading } = userSlice.actions;
+export const { setUser, clearUser, setLoading, updateFreeAiTrials, updateAiCreditsLeft } = userSlice.actions;
 export default userSlice.reducer;

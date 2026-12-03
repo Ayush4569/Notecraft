@@ -92,12 +92,20 @@ export function UserDropDown({ isHomePage = false }: { isHomePage?: boolean }) {
                 <div className="flex items-center justify-between text-[11px] text-muted-foreground px-1">
                   <span>AI Formatting Trials</span>
                   <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                    {user.freeAiTrials ?? 3} left
+                    {user.freeAiTrials ?? 0} left
                   </span>
                 </div>
               </>
             ) : (
               <>
+                {!user.isPro && (
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground px-1 pb-1">
+                    <span>Free AI Trials</span>
+                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                      {user.freeAiTrials ?? 0} left
+                    </span>
+                  </div>
+                )}
                 {user.isPro ? (
                   <Button
                     variant="outline"

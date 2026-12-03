@@ -5,6 +5,12 @@ import { prisma } from "../db/db";
 import { Request, Response } from "express";
 import { RedisClient } from "../helpers/redis";
 import jwt from "jsonwebtoken";
+import { encryptDocumentContent, decryptDocumentContent } from "../helpers/encryption";
+
+const withDecryptedContent = <T extends { content?: unknown }>(doc: T): T => ({
+    ...doc,
+    content: decryptDocumentContent(doc.content),
+});
 const getAllDocuments = async (req: Request, res: Response) => {
     if (!req.user) {
         res.status(401).json({ success: false, message: "Unauthorized" });
@@ -89,7 +95,7 @@ const getDocumentById = async (req: Request, res: Response) => {
         res.status(200).json({
             success: true,
             message: 'Page fetched',
-            data: cachedDoc,
+            data: withDecryptedContent(cachedDoc),
         });
         return
     }
@@ -120,7 +126,7 @@ const getDocumentById = async (req: Request, res: Response) => {
             res.status(200).json({
                 success: true,
                 message: 'Page fetched',
-                data: docWithCover,
+                data: withDecryptedContent(docWithCover),
             });
             return
         }
@@ -128,7 +134,7 @@ const getDocumentById = async (req: Request, res: Response) => {
         res.status(200).json({
             success: true,
             message: 'Page fetched',
-            data: document,
+            data: withDecryptedContent(document),
         });
         return
     } catch (error) {
@@ -148,7 +154,7 @@ const getPublisedDocument = async (req: Request, res: Response) => {
         res.status(400).json({ success: false, message: "Invalid document id" });
         return
     }
-    const isCached = await RedisClient.get(`user:docs:${docId}`);
+    const isCached = await RedisClient.get(`user:doc:${docId}`);
     if (isCached) {
         const cachedDoc = JSON.parse(isCached);
         if (!cachedDoc.isPublished) {
@@ -158,7 +164,7 @@ const getPublisedDocument = async (req: Request, res: Response) => {
         res.status(200).json({
             success: true,
             message: 'Page fetched',
-            data: cachedDoc,
+            data: withDecryptedContent(cachedDoc),
         });
         return
     }
@@ -188,7 +194,7 @@ const getPublisedDocument = async (req: Request, res: Response) => {
             res.status(200).json({
                 success: true,
                 message: 'Page fetched',
-                data: docWithCover,
+                data: withDecryptedContent(docWithCover),
             });
             return
         }
@@ -196,7 +202,7 @@ const getPublisedDocument = async (req: Request, res: Response) => {
         res.status(200).json({
             success: true,
             message: 'Page fetched',
-            data: document,
+            data: withDecryptedContent(document),
         });
         return
     } catch (error) {
@@ -321,21 +327,27 @@ const updateDocument = async (req: Request, res: Response) => {
         if (data.coverImage !== undefined && doc.coverImage && doc.coverImage !== data.coverImage) {
             await deleteObject(doc.coverImage);
         }
+        const updatePayload = {
+            ...data,
+            ...(data.content !== undefined
+                ? { content: encryptDocumentContent(data.content) }
+                : {}),
+        };
         const updatedDocument = await prisma.document.update({
             where: {
                 id: docId,
                 userId: req.user.id as string,
             },
-            data: {
-                ...data
-            }
+            data: updatePayload,
         })
         await RedisClient.del(`user:doc:${docId}`);
 
-        if (updatedDocument.coverImage) {
-            const url = await generateSignedUrl(updatedDocument.coverImage);
+        const decryptedDoc = withDecryptedContent(updatedDocument);
+
+        if (decryptedDoc.coverImage) {
+            const url = await generateSignedUrl(decryptedDoc.coverImage);
             const docData = {
-                ...updatedDocument,
+                ...decryptedDoc,
                 imageUrl: url
             };
             res.status(200).json({
@@ -349,7 +361,7 @@ const updateDocument = async (req: Request, res: Response) => {
         res.status(200).json({
             success: true,
             message: 'Page updated',
-            data: updatedDocument,
+            data: decryptedDoc,
         });
         return
     } catch (error) {
@@ -514,7 +526,7 @@ const transferGuestDocument = async (req: Request, res: Response) => {
         const newDoc = await prisma.document.create({
             data: {
                 title: typeof title === "string" && title.trim() ? title.trim() : "Untitled",
-                content: content || null,
+                content: content ? (encryptDocumentContent(content) as any) : null,
                 icon: typeof icon === "string" ? icon : null,
                 coverImage: typeof coverImage === "string" ? coverImage : null,
                 userId: req.user.id,
@@ -526,7 +538,7 @@ const transferGuestDocument = async (req: Request, res: Response) => {
         res.status(201).json({
             success: true,
             message: "Guest document transferred successfully",
-            data: newDoc
+            data: withDecryptedContent(newDoc)
         });
         return;
     } catch (error) {

@@ -11,13 +11,22 @@ import { getApiErrorMessage } from "@/lib/api/client";
 import { Sparkles, Loader } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { useAppDispatch, useAppSelector } from "@/hooks/redux-hooks";
+import { updateFreeAiTrials, updateAiCreditsLeft } from "@/redux/slices/user";
 
 export function AIButton() {
   const editor:BlockNoteEditor = useBlockNoteEditor();
   const Components:Components = useComponentsContext()!;
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const { status } = useAppSelector((state) => state.user);
+  const dispatch = useAppDispatch();
 
   const handleAIResponse = async ():Promise<void> => {
+    if (status !== "authenticated") {
+      toast.info("Please log in to use AI formatting.");
+      return;
+    }
+
     const blocks: Block[] = editor.getSelection()?.blocks ?? [];
     
     const formattedBlocks: PartialBlock[] = await Promise.all(
@@ -51,6 +60,12 @@ export function AIButton() {
         try {
           const response = await formatTextApi({ selectedText });
           const formattedText = response.data?.formattedText || "";
+          if (typeof response.data?.freeAiTrials === "number") {
+            dispatch(updateFreeAiTrials(response.data.freeAiTrials));
+          }
+          if (typeof response.data?.aiCreditsLeft === "number") {
+            dispatch(updateAiCreditsLeft(response.data.aiCreditsLeft));
+          }
           if (blockContent.type == "text") {
             return {
               ...block,

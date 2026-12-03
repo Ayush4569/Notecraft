@@ -14,7 +14,11 @@ client.on("error", (err) => {
 export const RedisClient = {
     get: async (key: string): Promise<string | null> => {
         try {
-            return await client.get(key);
+            const value = await client.get(key);
+            if (value !== null) {
+                console.log(`Redis cache hit: ${key}`);
+            }
+            return value;
         } catch (error: any) {
             console.error(`Redis GET error for key ${key}:`, error.message);
             return null;

@@ -42,18 +42,24 @@ export const createGuestApi = async (): Promise<ApiResponse<GuestAuthData>> => {
     return res.data;
 };
 
-export const getProfileApi = async (): Promise<ApiResponse<UserProfile>> => {
-    const res = await apiClient.get<ApiResponse<UserProfile>>("/user");
+export const getProfileApi = async (skipAuthRefresh = false): Promise<ApiResponse<UserProfile>> => {
+    const res = await apiClient.get<ApiResponse<UserProfile>>("/user", {
+        skipAuthRefresh,
+    });
     return res.data;
 };
 
 export const loginApi = async (input: LoginInput): Promise<ApiResponse<AuthData>> => {
-    const res = await apiClient.post<ApiResponse<AuthData>>("/user/login", input);
+    const res = await apiClient.post<ApiResponse<AuthData>>("/user/login", input, {
+        skipAuthRefresh: true,
+    });
     return res.data;
 };
 
 export const registerApi = async (input: RegisterInput): Promise<ApiResponse<AuthData>> => {
-    const res = await apiClient.post<ApiResponse<AuthData>>("/user/signup", input);
+    const res = await apiClient.post<ApiResponse<AuthData>>("/user/signup", input, {
+        skipAuthRefresh: true,
+    });
     return res.data;
 };
 

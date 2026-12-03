@@ -54,8 +54,22 @@ export const useEditDocument = () =>
                 queryClient.invalidateQueries({ queryKey: ["documents"] });
             }
         },
-        onSettled: (doc, err, { docId }) => {
-            queryClient.invalidateQueries({ queryKey: ["document", docId] });
-            queryClient.invalidateQueries({ queryKey: ["documents"] });
+        onSettled: (doc, err, { docId, data }) => {
+            if (err) {
+                queryClient.invalidateQueries({ queryKey: ["document", docId] });
+                queryClient.invalidateQueries({ queryKey: ["documents"] });
+                return;
+            }
+            const isContentOnly =
+                data.content !== undefined &&
+                data.title === undefined &&
+                data.icon === undefined &&
+                data.coverImage === undefined &&
+                data.isPublished === undefined;
+
+            if (!isContentOnly) {
+                queryClient.invalidateQueries({ queryKey: ["document", docId] });
+                queryClient.invalidateQueries({ queryKey: ["documents"] });
+            }
         },
     });

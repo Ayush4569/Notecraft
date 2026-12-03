@@ -26,7 +26,7 @@ export default function GuestPage() {
       initializingRef.current = true;
       startGuestSession()
         .then((docId) => {
-          toast.success("Guest workspace initialized! 3 AI trials available.");
+          toast.success("Guest workspace ready!");
           if (docId) {
             router.replace(`/documents/${docId}`);
           } else {

@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -75,6 +76,10 @@ const LoginForm = () => {
         }
       }
 
+      form.reset({
+        identifier: "",
+        password: "",
+      });
       router.replace("/documents");
       toast.success("Login successful");
     } catch (error) {
@@ -82,17 +87,20 @@ const LoginForm = () => {
       toast.error(getApiErrorMessage(error));
       return;
     }
-    finally{
-      form.reset({
-        identifier:"",
-        password:""
-      })
-    }
   };
 
   return (
     <div className="flex justify-center items-center min-h-screen">
       <div className="w-full max-w-md p-8 space-y-8 rounded-lg md:shadow-md dark:invert">
+        <div className="dark:invert">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Go to Home
+          </Link>
+        </div>
         <div className="text-center dark:invert">
           <h1 className="text-3xl font-extrabold tracking-tight lg:text-5xl mb-6">
             Welcome Back to Notecraft
