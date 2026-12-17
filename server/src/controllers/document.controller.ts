@@ -1,552 +1,370 @@
+import { Request, Response } from "express";
+import jwt from "jsonwebtoken";
 import { generateSignedUrl, deleteObject } from "../helpers/uploadthing.service";
 import { applyOperationRecursively } from "../helpers/recursive-delete";
 import { docIdSchema } from "../schemas/index";
 import { prisma } from "../db/db";
-import { Request, Response } from "express";
 import { RedisClient } from "../helpers/redis";
-import jwt from "jsonwebtoken";
 import { encryptDocumentContent, decryptDocumentContent } from "../helpers/encryption";
+import { asyncHandler } from "../helpers/asyncHandler";
+import { ApiResponse, CustomError } from "../helpers/api-contract";
 
 const withDecryptedContent = <T extends { content?: unknown }>(doc: T): T => ({
     ...doc,
     content: decryptDocumentContent(doc.content),
 });
-const getAllDocuments = async (req: Request, res: Response) => {
+
+const getAllDocuments = asyncHandler(async (req: Request, res: Response) => {
     if (!req.user) {
-        res.status(401).json({ success: false, message: "Unauthorized" });
-        return
+        throw new CustomError(401, "Unauthorized");
     }
-    try {
-        const isUserDocsCached = await RedisClient.get(`user:docs:${req.user.id}`);
 
-        if (isUserDocsCached) {
-            const cachedNotes = JSON.parse(isUserDocsCached);
-            res.status(200).json({
-                success: true,
-                message: 'Notes fetched',
-                data: cachedNotes
-            });
-            return
-        }
-        const userNotes = await prisma.document.findMany({
-            where: {
-                userId: req.user.id as string,
-                isTrashed: false,
-            },
-            select: {
-                id: true,
-                title: true,
-                parentId: true,
-                icon: true,
-            },
-            orderBy: {
-                createdAt: 'desc'
-            },
-        })
-        await RedisClient.setex(`user:docs:${req.user.id}`, 300, JSON.stringify(userNotes))
-        res.status(200).json({
-            success: true,
-            message: 'Notes fetched',
-            data: userNotes
-        });
-        return
-    } catch (error) {
-        console.log('Error fetching user notes', error);
-        res.status(500).json({
-            success: false,
-            message: 'Error fetching user notes'
-        })
-        return
+    const isUserDocsCached = await RedisClient.get(`user:docs:${req.user.id}`);
+    if (isUserDocsCached) {
+        const cachedNotes = JSON.parse(isUserDocsCached);
+        res.status(200).json(new ApiResponse(200, "Notes fetched", cachedNotes));
+        return;
     }
-}
 
-const getDocumentById = async (req: Request, res: Response) => {
+    const userNotes = await prisma.document.findMany({
+        where: {
+            userId: req.user.id,
+            isTrashed: false,
+        },
+        select: {
+            id: true,
+            title: true,
+            parentId: true,
+            icon: true,
+        },
+        orderBy: { createdAt: "desc" },
+    });
+
+    await RedisClient.setex(`user:docs:${req.user.id}`, 300, JSON.stringify(userNotes));
+    res.status(200).json(new ApiResponse(200, "Notes fetched", userNotes));
+});
+
+const getDocumentById = asyncHandler(async (req: Request, res: Response) => {
     const docId = req.params.id;
-    const result = docIdSchema.safeParse(docId)
+    const result = docIdSchema.safeParse(docId);
     if (!docId || !result.success) {
-        res.status(400).json({ success: false, message: "Invalid document id" });
-        return
+        throw new CustomError(400, "Invalid document id");
     }
+
     const token =
         req.cookies?.accessToken ||
         req.header("Authorization")?.replace("Bearer ", "");
-
-    let user: any = null;
+    let user: { id: string } | null = null;
     if (token) {
         try {
-            const decodedToken = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET as string);
-            if (decodedToken && typeof decodedToken === 'object' && 'id' in decodedToken) {
-                user = decodedToken;
-            }
-        } catch (error) {
-            // Ignore token verification errors since authentication is optional for published documents
+            user = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET as string) as { id: string };
+        } catch {
+            // Optional auth for published documents
         }
     }
 
     const isCached = await RedisClient.get(`user:doc:${docId}`);
-
     if (isCached) {
         const cachedDoc = JSON.parse(isCached);
         const isOwner = user && cachedDoc.userId === user.id;
         if (!isOwner && !cachedDoc.isPublished) {
-            res.status(401).json({ success: false, message: "Unauthorized" });
-            return;
+            throw new CustomError(401, "Unauthorized");
         }
-        res.status(200).json({
-            success: true,
-            message: 'Page fetched',
-            data: withDecryptedContent(cachedDoc),
-        });
-        return
+        res.status(200).json(new ApiResponse(200, "Page fetched", withDecryptedContent(cachedDoc)));
+        return;
     }
-    try {
-        const document = await prisma.document.findUnique({
-            where: {
-                id: docId,
-            }
-        })
-        if (!document) {
-            res.status(404).json({
-                success: false,
-                message: 'No such page exist'
-            });
-            return
-        }
 
-        const isOwner = user && document.userId === user.id;
-        if (!isOwner && !document.isPublished) {
-            res.status(401).json({ success: false, message: "Unauthorized" });
-            return;
-        }
-        let coverUrl: string | null = null;
-        if (document.coverImage) {
-            coverUrl = await generateSignedUrl(document.coverImage);
-            const docWithCover = { ...document, tempImageUrl: coverUrl };
-            await RedisClient.setex(`user:doc:${docId}`, 300, JSON.stringify(docWithCover))
-            res.status(200).json({
-                success: true,
-                message: 'Page fetched',
-                data: withDecryptedContent(docWithCover),
-            });
-            return
-        }
-        await RedisClient.setex(`user:doc:${docId}`, 300, JSON.stringify(document))
-        res.status(200).json({
-            success: true,
-            message: 'Page fetched',
-            data: withDecryptedContent(document),
-        });
-        return
-    } catch (error) {
-        console.log('Error fetching page', error);
-        res.status(500).json({
-            success: false,
-            message: 'Error fetching page'
-        });
-        return
-
+    const document = await prisma.document.findUnique({ where: { id: docId } });
+    if (!document) {
+        throw new CustomError(404, "No such page exist");
     }
-}
-const getPublisedDocument = async (req: Request, res: Response) => {
+
+    const isOwner = user && document.userId === user.id;
+    if (!isOwner && !document.isPublished) {
+        throw new CustomError(401, "Unauthorized");
+    }
+
+    if (document.coverImage) {
+        const coverUrl = await generateSignedUrl(document.coverImage);
+        const docWithCover = { ...document, tempImageUrl: coverUrl };
+        await RedisClient.setex(`user:doc:${docId}`, 300, JSON.stringify(docWithCover));
+        res.status(200).json(new ApiResponse(200, "Page fetched", withDecryptedContent(docWithCover)));
+        return;
+    }
+
+    await RedisClient.setex(`user:doc:${docId}`, 300, JSON.stringify(document));
+    res.status(200).json(new ApiResponse(200, "Page fetched", withDecryptedContent(document)));
+});
+
+const getPublisedDocument = asyncHandler(async (req: Request, res: Response) => {
     const docId = req.params.id;
-    const result = docIdSchema.safeParse(docId)
+    const result = docIdSchema.safeParse(docId);
     if (!docId || !result.success) {
-        res.status(400).json({ success: false, message: "Invalid document id" });
-        return
+        throw new CustomError(400, "Invalid document id");
     }
+
     const isCached = await RedisClient.get(`user:doc:${docId}`);
     if (isCached) {
         const cachedDoc = JSON.parse(isCached);
         if (!cachedDoc.isPublished) {
-            res.status(401).json({ success: false, message: "Unauthorized" });
-            return;
+            throw new CustomError(401, "Unauthorized");
         }
-        res.status(200).json({
-            success: true,
-            message: 'Page fetched',
-            data: withDecryptedContent(cachedDoc),
-        });
-        return
-    }
-    try {
-        const document = await prisma.document.findUnique({
-            where: {
-                id: docId,
-            }
-        })
-        if (!document) {
-            res.status(404).json({
-                success: false,
-                message: 'No such page exist'
-            });
-            return
-        }
-
-        if (!document.isPublished) {
-            res.status(401).json({ success: false, message: "Unauthorized" });
-            return;
-        }
-        let coverUrl: string | null = null;
-        if (document.coverImage) {
-            coverUrl = await generateSignedUrl(document.coverImage);
-            const docWithCover = { ...document, tempImageUrl: coverUrl };
-            await RedisClient.setex(`user:doc:${docId}`, 300, JSON.stringify(docWithCover))
-            res.status(200).json({
-                success: true,
-                message: 'Page fetched',
-                data: withDecryptedContent(docWithCover),
-            });
-            return
-        }
-        await RedisClient.setex(`user:doc:${docId}`, 300, JSON.stringify(document))
-        res.status(200).json({
-            success: true,
-            message: 'Page fetched',
-            data: withDecryptedContent(document),
-        });
-        return
-    } catch (error) {
-        console.log('Error fetching page', error);
-        res.status(500).json({
-            success: false,
-            message: 'Error fetching page'
-        });
-        return
-
-    }
-}
-const getTrashedDocuments = async (req: Request, res: Response) => {
-
-    if (!req.user) {
-        res.status(401).json({ success: false, message: "Unauthorized" });
-        return
-    }
-    try {
-        const isCached = await RedisClient.get(`docs:trashed:${req.user.id}`);
-        if (isCached) {
-            const parsedNotes = JSON.parse(isCached);
-            res.status(200).json({
-                success: true,
-                message: 'Trashed notes fetched',
-                data: parsedNotes,
-            });
-            return
-        }
-        const trashedNotes = await prisma.document.findMany({
-            where: {
-                userId: req.user.id as string,
-                isTrashed: true,
-            },
-            select: {
-                id: true,
-                title: true,
-                parentId: true,
-                icon: true,
-            },
-            orderBy: {
-                createdAt: 'desc'
-            },
-        })
-        await RedisClient.setex(`docs:trashed:${req.user.id}`, 300, JSON.stringify(trashedNotes))
-        res.status(200).json({
-            success: true,
-            message: 'Trashed notes fetched',
-            data: trashedNotes,
-        });
-        return
-    } catch (error) {
-        console.log('Error fetching trashed notes', error);
-        res.status(500).json({
-            success: false,
-            message: 'Error fetching trashed notes'
-        });
-        return
-    }
-}
-const createDocument = async (req: Request, res: Response) => {
-    if (!req.user) {
-        res.status(401).json({ success: false, message: "Unauthorized" });
-        return
-    }
-    const { title, parentId } = req.body
-    try {
-        const createdNote = await prisma.document.create(
-            {
-                data: {
-                    title,
-                    userId: req.user.id as string,
-                    parentId: parentId ?? null,
-                }
-            }
-        )
-        await RedisClient.del(`user:docs:${req.user.id}`)
-        res.status(200).json({
-            success: true,
-            message: 'Note created',
-            data: createdNote,
-        })
-        return;
-    } catch (error) {
-        console.log('Error creating note', error);
-        res.status(500).json({
-            success: false,
-            message: 'Error creating note'
-        });
-        return
-
-    }
-}
-const updateDocument = async (req: Request, res: Response) => {
-    if (!req.user) {
-        res.status(401).json({ success: false, message: "Unauthorized" });
-        return
-    }
-    const docId = req.params.id;
-    const data = req.body
-    const result = docIdSchema.safeParse(docId)
-    if (!docId || !result.success) {
-        res.status(400).json({ success: false, message: "Invalid document id" });
-        return
-    }
-    try {
-        const doc = await prisma.document.findFirst({
-            where: {
-                id: docId,
-                userId: req.user.id as string,
-                isTrashed: false,
-            },
-            select: {
-                id: true,
-                coverImage: true,
-            }
-        })
-        if (!doc) {
-            res.status(400).json({ success: false, message: "Document not found" });
-            return
-        }
-        if (data.coverImage !== undefined && doc.coverImage && doc.coverImage !== data.coverImage) {
-            await deleteObject(doc.coverImage);
-        }
-        const updatePayload = {
-            ...data,
-            ...(data.content !== undefined
-                ? { content: encryptDocumentContent(data.content) }
-                : {}),
-        };
-        const updatedDocument = await prisma.document.update({
-            where: {
-                id: docId,
-                userId: req.user.id as string,
-            },
-            data: updatePayload,
-        })
-        await RedisClient.del(`user:doc:${docId}`);
-
-        const decryptedDoc = withDecryptedContent(updatedDocument);
-
-        if (decryptedDoc.coverImage) {
-            const url = await generateSignedUrl(decryptedDoc.coverImage);
-            const docData = {
-                ...decryptedDoc,
-                imageUrl: url
-            };
-            res.status(200).json({
-                success: true,
-                message: 'Page updated',
-                data: docData,
-            });
-            return
-        }
-
-        res.status(200).json({
-            success: true,
-            message: 'Page updated',
-            data: decryptedDoc,
-        });
-        return
-    } catch (error) {
-        console.log('Error updating note', error);
-        res.status(400).json({ success: false, message: "Failed to update document" });
-        return
-
-    }
-}
-const archiveDocument = async (req: Request, res: Response) => {
-    if (!req.user) {
-        res.status(401).json({ success: false, message: "Unauthorized" });
-        return
-    }
-    const docId = req.params.id;
-    const result = docIdSchema.safeParse(docId)
-    if (!docId || !result.success) {
-        res.status(400).json({ success: false, message: "Invalid document id" });
-        return
-    }
-    try {
-        const document = await prisma.document.findFirst({
-            where: {
-                id: docId,
-                userId: req.user.id as string,
-            },
-            select: {
-                id: true,
-                title: true,
-                isTrashed: true
-            }
-        })
-        if (!document) {
-            res.status(400).json({ success: false, message: "Document not found" });
-            return
-        }
-
-        const archiveDocs = applyOperationRecursively('archive');
-        await archiveDocs(docId, req.user.id as string);
-        await RedisClient.del(`user:doc:${docId}`);
-        await RedisClient.del(`user:docs:${req.user.id}`);
-        await RedisClient.del(`docs:trashed:${req.user.id}`);
-
-        res.status(200).json({
-            success: true,
-            message: 'Page archived'
-        });
-        return
-    } catch (error) {
-        console.log('Error archiving page', error);
-        res.status(500).json({
-            success: false,
-            message: 'Error archiving page'
-        });
-        return
-
-    }
-}
-const restoreDocument = async (req: Request, res: Response) => {
-    if (!req.user) {
-        res.status(401).json({ success: false, message: "Unauthorized" });
-        return
-    }
-    const docId = req.params.id;
-    const result = docIdSchema.safeParse(docId)
-    if (!docId || !result.success) {
-        res.status(400).json({ success: false, message: "Invalid document id" });
-        return
-    }
-    try {
-        const document = await prisma.document.findFirst({
-            where: {
-                id: docId,
-                userId: req.user.id as string,
-            },
-            select: {
-                id: true,
-                title: true,
-                isTrashed: true,
-                parent: true
-            }
-        })
-        if (!document) {
-            res.status(400).json({ success: false, message: "Document not found" });
-            return
-
-        }
-        if (document.parent?.isTrashed) {
-            res.status(400).json({
-                success: false,
-                message: 'Cannot restore child while parent is still archived'
-            });
-            return
-        }
-        const restoredDocs = applyOperationRecursively('restore');
-        await restoredDocs(docId, req.user.id as string);
-        await RedisClient.del(`user:doc:${docId}`);
-        await RedisClient.del(`user:docs:${req.user.id}`);
-        await RedisClient.del(`docs:trashed:${req.user.id}`);
-
-        res.status(200).json({
-            success: true,
-            message: 'Page restored'
-        });
-        return
-    } catch (error) {
-        console.log('Error restoring page', error);
-        res.status(400).json({ success: false, message: "Failed to restore document" });
-        return
-    }
-}
-const deleteDocument = async (req: Request, res: Response) => {
-    if (!req.user) {
-        res.status(401).json({ success: false, message: "Unauthorized" });
-        return
-    }
-    const docId = req.params.id;
-    const result = docIdSchema.safeParse(docId)
-    if (!docId || !result.success) {
-        res.status(400).json({ success: false, message: "Invalid document id" });
-        return
-    }
-    try {
-        const document = await prisma.document.findUnique({
-            where: {
-                id: docId,
-                userId: req.user.id as string,
-            },
-            select: {
-                id: true
-            }
-        })
-        if (!document) {
-            res.status(400).json({ success: false, message: "Document not found" });
-            return
-        }
-        const deleteDocWithChildren = applyOperationRecursively("delete");
-        await deleteDocWithChildren(docId, req.user.id as string);
-        await RedisClient.del(`user:doc:${docId}`);
-        await RedisClient.del(`user:docs:${req.user.id}`);
-        await RedisClient.del(`docs:trashed:${req.user.id}`);
-
-        res.status(200).json({
-            success: true,
-            message: 'Page deleted'
-        });
-        return
-    } catch (error) {
-        console.log("Error deleting document", error)
-        res.status(400).json({ success: false, message: "Failed to delete document" });
-        return
-    }
-}
-
-const transferGuestDocument = async (req: Request, res: Response) => {
-    if (!req.user) {
-        res.status(401).json({ success: false, message: "Unauthorized" });
+        res.status(200).json(new ApiResponse(200, "Page fetched", withDecryptedContent(cachedDoc)));
         return;
     }
+
+    const document = await prisma.document.findUnique({ where: { id: docId } });
+    if (!document) {
+        throw new CustomError(404, "No such page exist");
+    }
+    if (!document.isPublished) {
+        throw new CustomError(401, "Unauthorized");
+    }
+
+    if (document.coverImage) {
+        const coverUrl = await generateSignedUrl(document.coverImage);
+        const docWithCover = { ...document, tempImageUrl: coverUrl };
+        await RedisClient.setex(`user:doc:${docId}`, 300, JSON.stringify(docWithCover));
+        res.status(200).json(new ApiResponse(200, "Page fetched", withDecryptedContent(docWithCover)));
+        return;
+    }
+
+    await RedisClient.setex(`user:doc:${docId}`, 300, JSON.stringify(document));
+    res.status(200).json(new ApiResponse(200, "Page fetched", withDecryptedContent(document)));
+});
+
+const getTrashedDocuments = asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) {
+        throw new CustomError(401, "Unauthorized");
+    }
+
+    const isCached = await RedisClient.get(`docs:trashed:${req.user.id}`);
+    if (isCached) {
+        const parsedNotes = JSON.parse(isCached);
+        res.status(200).json(new ApiResponse(200, "Trashed notes fetched", parsedNotes));
+        return;
+    }
+
+    const trashedNotes = await prisma.document.findMany({
+        where: {
+            userId: req.user.id,
+            isTrashed: true,
+        },
+        select: {
+            id: true,
+            title: true,
+            parentId: true,
+            icon: true,
+        },
+        orderBy: { createdAt: "desc" },
+    });
+
+    await RedisClient.setex(`docs:trashed:${req.user.id}`, 300, JSON.stringify(trashedNotes));
+    res.status(200).json(new ApiResponse(200, "Trashed notes fetched", trashedNotes));
+});
+
+const createDocument = asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) {
+        throw new CustomError(401, "Unauthorized");
+    }
+
+    const { title, parentId } = req.body;
+    const createdNote = await prisma.document.create({
+        data: {
+            title,
+            userId: req.user.id,
+            parentId: parentId ?? null,
+        },
+    });
+
+    await RedisClient.del(`user:docs:${req.user.id}`);
+    res.status(200).json(new ApiResponse(200, "Note created", createdNote));
+});
+
+const updateDocument = asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) {
+        throw new CustomError(401, "Unauthorized");
+    }
+
+    const docId = req.params.id;
+    const data = req.body;
+    const result = docIdSchema.safeParse(docId);
+    if (!docId || !result.success) {
+        throw new CustomError(400, "Invalid document id");
+    }
+
+    const doc = await prisma.document.findFirst({
+        where: {
+            id: docId,
+            userId: req.user.id,
+            isTrashed: false,
+        },
+        select: {
+            id: true,
+            coverImage: true,
+        },
+    });
+
+    if (!doc) {
+        throw new CustomError(404, "Document not found");
+    }
+
+    if (data.coverImage !== undefined && doc.coverImage && doc.coverImage !== data.coverImage) {
+        await deleteObject(doc.coverImage);
+    }
+
+    const updatePayload = {
+        ...data,
+        ...(data.content !== undefined
+            ? { content: encryptDocumentContent(data.content) }
+            : {}),
+    };
+
+    const updatedDocument = await prisma.document.update({
+        where: {
+            id: docId,
+            userId: req.user.id,
+        },
+        data: updatePayload,
+    });
+
+    await RedisClient.del(`user:doc:${docId}`);
+    const decryptedDoc = withDecryptedContent(updatedDocument);
+
+    if (decryptedDoc.coverImage) {
+        const url = await generateSignedUrl(decryptedDoc.coverImage);
+        res.status(200).json(new ApiResponse(200, "Page updated", { ...decryptedDoc, imageUrl: url }));
+        return;
+    }
+
+    res.status(200).json(new ApiResponse(200, "Page updated", decryptedDoc));
+});
+
+const archiveDocument = asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) {
+        throw new CustomError(401, "Unauthorized");
+    }
+
+    const docId = req.params.id;
+    const result = docIdSchema.safeParse(docId);
+    if (!docId || !result.success) {
+        throw new CustomError(400, "Invalid document id");
+    }
+
+    const document = await prisma.document.findFirst({
+        where: {
+            id: docId,
+            userId: req.user.id,
+        },
+        select: { id: true },
+    });
+
+    if (!document) {
+        throw new CustomError(404, "Document not found");
+    }
+
+    const archiveDocs = applyOperationRecursively("archive");
+    await archiveDocs(docId, req.user.id);
+    await RedisClient.del(`user:doc:${docId}`);
+    await RedisClient.del(`user:docs:${req.user.id}`);
+    await RedisClient.del(`docs:trashed:${req.user.id}`);
+
+    res.status(200).json(new ApiResponse(200, "Page archived"));
+});
+
+const restoreDocument = asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) {
+        throw new CustomError(401, "Unauthorized");
+    }
+
+    const docId = req.params.id;
+    const result = docIdSchema.safeParse(docId);
+    if (!docId || !result.success) {
+        throw new CustomError(400, "Invalid document id");
+    }
+
+    const document = await prisma.document.findFirst({
+        where: {
+            id: docId,
+            userId: req.user.id,
+        },
+        select: {
+            id: true,
+            parent: true,
+        },
+    });
+
+    if (!document) {
+        throw new CustomError(404, "Document not found");
+    }
+
+    if (document.parent?.isTrashed) {
+        throw new CustomError(400, "Cannot restore child while parent is still archived");
+    }
+
+    const restoredDocs = applyOperationRecursively("restore");
+    await restoredDocs(docId, req.user.id);
+    await RedisClient.del(`user:doc:${docId}`);
+    await RedisClient.del(`user:docs:${req.user.id}`);
+    await RedisClient.del(`docs:trashed:${req.user.id}`);
+
+    res.status(200).json(new ApiResponse(200, "Page restored"));
+});
+
+const deleteDocument = asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) {
+        throw new CustomError(401, "Unauthorized");
+    }
+
+    const docId = req.params.id;
+    const result = docIdSchema.safeParse(docId);
+    if (!docId || !result.success) {
+        throw new CustomError(400, "Invalid document id");
+    }
+
+    const document = await prisma.document.findUnique({
+        where: {
+            id: docId,
+            userId: req.user.id,
+        },
+        select: { id: true },
+    });
+
+    if (!document) {
+        throw new CustomError(404, "Document not found");
+    }
+
+    const deleteDocWithChildren = applyOperationRecursively("delete");
+    await deleteDocWithChildren(docId, req.user.id);
+    await RedisClient.del(`user:doc:${docId}`);
+    await RedisClient.del(`user:docs:${req.user.id}`);
+    await RedisClient.del(`docs:trashed:${req.user.id}`);
+
+    res.status(200).json(new ApiResponse(200, "Page deleted"));
+});
+
+const transferGuestDocument = asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) {
+        throw new CustomError(401, "Unauthorized");
+    }
+
     const { title, content, icon, coverImage } = req.body;
-    try {
-        const newDoc = await prisma.document.create({
-            data: {
-                title: typeof title === "string" && title.trim() ? title.trim() : "Untitled",
-                content: content ? (encryptDocumentContent(content) as any) : null,
-                icon: typeof icon === "string" ? icon : null,
-                coverImage: typeof coverImage === "string" ? coverImage : null,
-                userId: req.user.id,
-            }
-        });
+    const newDoc = await prisma.document.create({
+        data: {
+            title: typeof title === "string" && title.trim() ? title.trim() : "Untitled",
+            content: content ? (encryptDocumentContent(content) as object) : undefined,
+            icon: typeof icon === "string" ? icon : null,
+            coverImage: typeof coverImage === "string" ? coverImage : null,
+            userId: req.user.id,
+        },
+    });
 
-        await RedisClient.del(`user:docs:${req.user.id}`);
+    await RedisClient.del(`user:docs:${req.user.id}`);
 
-        res.status(201).json({
-            success: true,
-            message: "Guest document transferred successfully",
-            data: withDecryptedContent(newDoc)
-        });
-        return;
-    } catch (error) {
-        console.error("Error transferring guest document:", error);
-        res.status(500).json({ success: false, message: "Failed to transfer guest document" });
-        return;
-    }
-};
+    res.status(201).json(
+        new ApiResponse(201, "Guest document transferred successfully", withDecryptedContent(newDoc))
+    );
+});
 
 export {
     getAllDocuments,
@@ -558,5 +376,5 @@ export {
     restoreDocument,
     deleteDocument,
     getPublisedDocument,
-    transferGuestDocument
-}
+    transferGuestDocument,
+};

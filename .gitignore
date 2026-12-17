@@ -8,6 +8,7 @@
 # Logs
 *.log
 
+*.txt
 # Env files
 *.env
 *test.js

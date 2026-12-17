@@ -3,7 +3,6 @@ import { UTApi } from "uploadthing/server";
 const utapi = new UTApi();
 
 export const generateSignedUrl = async (key: string, expiry?: number): Promise<string> => {
-  // Uploadthing URLs are already public and permanent, so we return the key/URL directly.
   return key;
 };
 

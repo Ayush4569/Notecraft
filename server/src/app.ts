@@ -10,9 +10,11 @@ import { createRouteHandler } from "uploadthing/express";
 import { uploadRouter } from "./lib/uploadthing";
 import fileRoute from "./routes/file.routes";
 import aiRoute from "./routes/ai.routes";
+import collaborationRoute from "./routes/collaboration.routes";
 import userRoute from "./routes/user.routes";
 import paymentsRoute from "./routes/payment.routes";
 import cookieParser from "cookie-parser";
+import { errorHandler } from "./helpers/api-contract";
 
 const app: Express = express();
 const port = process.env.PORT || 8000;
@@ -65,23 +67,20 @@ if (cluster.isPrimary && isProduction) {
     app.use(express.urlencoded({ extended: false, limit: '20kb' }))
 
     // health check route
-    app.get("/", (req: Request, res: Response) => {
-        res.status(200).json({ message: "Welcome to the Notecraft Management API" });
-        return;
-    });
-
     app.get("/health", (req: Request, res: Response) => {
         res.status(200).json({ status: "ok", timestamp: Date.now() });
         return;
     });
-
-    // other routes
     app.use("/user", userRoute);
     app.use("/document", documentRoute);
     app.use("/file", fileRoute)
     app.use("/uploadthing", createRouteHandler({ router: uploadRouter }));
     app.use("/ai", aiRoute)
+    app.use("/collaboration", collaborationRoute)
     app.use("/payment", paymentsRoute.router)
+
+    app.use(errorHandler)
+
     app.listen(port, () => {
         console.log(`server running on port ${port}`);
     });
